@@ -1,13 +1,5 @@
-// Tab Switching Logic
-function switchTab(tabName) {
-    document.querySelectorAll('.tab-content').forEach(tab => tab.classList.remove('active'));
-    document.querySelectorAll('.nav-tabs li').forEach(li => li.classList.remove('active'));
-    
-    document.getElementById(`${tabName}-tab`).classList.add('active');
-    event.currentTarget.classList.add('active');
-
-    if (tabName === 'efficiency') loadEfficiencyData();
-}
+// Tab Switching Logic (overridden at bottom with data loading)
+function switchTab(tabName) {}
 
 // Chart.js Initialization
 let efficiencyChart;
@@ -219,3 +211,180 @@ window.addEventListener('click', (event) => {
         document.getElementById('variance-modal').style.display = 'none';
     }
 });
+
+// ─── DATA LOADING ─────────────────────────────────────────────────────────────
+
+function statusBadge(status) {
+    const map = {
+        safe: ['safe', 'Safe'],
+        near_limit: ['near', 'Near Limit'],
+        calibration_required: ['warn', 'Cal. Required'],
+        overdue: ['over', 'Overdue']
+    };
+    const [cls, label] = map[status] || ['safe', status];
+    return `<span class="badge badge-${cls}">${label}</span>`;
+}
+
+async function loadAllocationData() {
+    const tbody = document.getElementById('allocation-body');
+    try {
+        const res = await fetch('/api/gauges');
+        const json = await res.json();
+        const gauges = json.data || [];
+
+        if (!gauges.length) {
+            tbody.innerHTML = `<tr><td colspan="4" class="empty-state">No gauges yet — import an Excel file to get started.</td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = gauges.map(g => {
+            const load = g.capacity_percentage != null ? g.capacity_percentage.toFixed(1) + '%' : '—';
+            return `<tr>
+                <td><strong>${g.gauge_id}</strong><br><small style="opacity:0.5">${g.gauge_type || ''}</small></td>
+                <td>${g.location || '—'}</td>
+                <td>
+                    <div style="display:flex;align-items:center;gap:0.75rem">
+                        <div style="flex:1;height:6px;background:rgba(255,255,255,0.1);border-radius:3px;overflow:hidden">
+                            <div style="width:${Math.min(g.capacity_percentage||0,100)}%;height:100%;background:${(g.capacity_percentage||0)>=90?'#ef5350':(g.capacity_percentage||0)>=80?'#ffa726':'#00AEEF'};border-radius:3px"></div>
+                        </div>
+                        <span style="font-size:0.85rem;white-space:nowrap">${load}</span>
+                    </div>
+                </td>
+                <td>${statusBadge(g.status)}</td>
+            </tr>`;
+        }).join('');
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="4" style="color:#ef5350;padding:1rem">Failed to load data: ${err.message}</td></tr>`;
+    }
+}
+
+async function loadEfficiencyData() {
+    const tbody = document.getElementById('variance-body');
+    try {
+        const res = await fetch('/api/gauges');
+        const json = await res.json();
+        const gauges = json.data || [];
+
+        // Build chart
+        initChart(gauges.map(g => ({
+            gauge_id: g.gauge_id,
+            production_plan: g.max_capacity || 0,
+            actual_production: g.produced_quantity || 0
+        })));
+
+        if (!gauges.length) {
+            tbody.innerHTML = `<tr><td colspan="5" class="empty-state">No data yet.</td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = gauges.map(g => {
+            const plan = g.max_capacity || 0;
+            const actual = g.produced_quantity || 0;
+            const variance = actual - plan;
+            const varColor = variance >= 0 ? '#66bb6a' : '#ef5350';
+            return `<tr>
+                <td>${g.gauge_id}</td>
+                <td>${plan.toLocaleString()}</td>
+                <td>${actual.toLocaleString()}</td>
+                <td style="color:${varColor}">${variance >= 0 ? '+' : ''}${variance.toLocaleString()}</td>
+                <td><button onclick="openVarianceModal('${g.gauge_id}', null, ${Math.abs(variance)})" style="padding:0.3rem 0.7rem;border:1px solid rgba(255,255,255,0.15);border-radius:6px;background:rgba(255,255,255,0.06);color:#e0e0e0;cursor:pointer;font-size:0.8rem">Why?</button></td>
+            </tr>`;
+        }).join('');
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="5" style="color:#ef5350;padding:1rem">Failed to load: ${err.message}</td></tr>`;
+    }
+}
+
+async function loadForecastData() {
+    const container = document.getElementById('forecast-insights');
+    try {
+        const res = await fetch('/api/gauges');
+        const json = await res.json();
+        const gauges = json.data || [];
+
+        if (!gauges.length) {
+            container.innerHTML = `<div class="empty-state">No gauges to forecast. Import data first.</div>`;
+            return;
+        }
+
+        container.innerHTML = gauges.map(g => {
+            const months = g.estimated_months_to_exhaustion;
+            const cls = months === 0 ? 'critical' : months <= 2 ? 'warning' : 'ok';
+            const label = months === null ? 'N/A' : months === 0 ? 'Exhausted' : `${months} month${months !== 1 ? 's' : ''}`;
+            return `<div class="forecast-card ${cls}">
+                <div class="gauge-id">${g.gauge_id}</div>
+                <div class="expiry">Next cal: ${g.next_calibration_date || '—'}</div>
+                <div class="days-left">${label}</div>
+                <div style="font-size:0.75rem;opacity:0.5;margin-top:0.25rem">until exhaustion</div>
+                ${statusBadge(g.status)}
+            </div>`;
+        }).join('');
+    } catch (err) {
+        container.innerHTML = `<div style="color:#ef5350">Failed to load: ${err.message}</div>`;
+    }
+}
+
+async function loadAlertsData() {
+    const container = document.getElementById('alerts-list');
+    try {
+        const res = await fetch('/api/alerts');
+        const json = await res.json();
+        const alerts = json.data || [];
+
+        if (!alerts.length) {
+            container.innerHTML = `<div class="empty-state">No alerts — system is healthy.</div>`;
+            return;
+        }
+
+        container.innerHTML = alerts.map(a => `
+            <div class="alert-item ${a.severity}" style="display:flex;justify-content:space-between;align-items:flex-start">
+                <div>
+                    <div style="font-weight:600;margin-bottom:0.2rem">${a.message}</div>
+                    <div class="alert-meta">${a.gauge_id} · ${a.type} · ${new Date(a.created_at).toLocaleString()}</div>
+                </div>
+                ${!a.acknowledged
+                    ? `<button onclick="acknowledgeAlert('${a.alert_id}', this)" style="flex-shrink:0;margin-left:1rem;padding:0.3rem 0.8rem;border:1px solid rgba(255,255,255,0.15);border-radius:6px;background:rgba(255,255,255,0.06);color:#e0e0e0;cursor:pointer;font-size:0.8rem">Ack</button>`
+                    : `<span style="flex-shrink:0;margin-left:1rem;font-size:0.75rem;opacity:0.4">Acknowledged</span>`}
+            </div>
+        `).join('');
+    } catch (err) {
+        container.innerHTML = `<div style="color:#ef5350">Failed to load: ${err.message}</div>`;
+    }
+}
+
+async function acknowledgeAlert(alertId, btn) {
+    try {
+        await fetch(`/api/alerts/${alertId}/acknowledge`, { method: 'PUT' });
+        btn.replaceWith(Object.assign(document.createElement('span'), {
+            style: 'flex-shrink:0;margin-left:1rem;font-size:0.75rem;opacity:0.4',
+            textContent: 'Acknowledged'
+        }));
+    } catch (err) {
+        showNotification('Failed to acknowledge alert', 'error');
+    }
+}
+
+// ─── INIT ─────────────────────────────────────────────────────────────────────
+document.addEventListener('DOMContentLoaded', () => {
+    loadAllocationData();
+
+    // Reload data after a successful import
+    const origClose = window.closeUploadModal;
+    window.closeUploadModal = function() {
+        origClose && origClose();
+        loadAllocationData();
+    };
+});
+
+// Override switchTab to load data per tab
+const _origSwitchTab = window.switchTab;
+window.switchTab = function(tabName) {
+    document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.nav-tabs li').forEach(l => l.classList.remove('active'));
+    document.getElementById(`${tabName}-tab`).classList.add('active');
+    event.currentTarget.classList.add('active');
+
+    if (tabName === 'efficiency') loadEfficiencyData();
+    if (tabName === 'forecast')   loadForecastData();
+    if (tabName === 'alerts')     loadAlertsData();
+};
