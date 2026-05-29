@@ -4,12 +4,12 @@ import { useWebSocket } from '../contexts/WebSocketContext';
 
 interface DashboardStats {
   total_gauges: number;
-  safe_count: number;
-  near_limit_count: number;
-  calibration_required_count: number;
-  overdue_count: number;
+  safe_gauges: number;
+  near_limit_gauges: number;
+  overdue_gauges: number;
+  unacknowledged_alerts: number;
   recent_alerts: any[];
-  upcoming_calibrations: any[];
+  critical_gauges: any[];
 }
 
 const Dashboard: React.FC = () => {
@@ -62,10 +62,10 @@ const Dashboard: React.FC = () => {
 
   const statusCards = [
     { title: 'Total Gauges', value: stats.total_gauges, color: 'bg-blue-500' },
-    { title: 'Safe', value: stats.safe_count, color: 'bg-green-500' },
-    { title: 'Near Limit', value: stats.near_limit_count, color: 'bg-yellow-500' },
-    { title: 'Calibration Required', value: stats.calibration_required_count, color: 'bg-orange-500' },
-    { title: 'Overdue', value: stats.overdue_count, color: 'bg-red-500' },
+    { title: 'Safe', value: stats.safe_gauges, color: 'bg-green-500' },
+    { title: 'Near Limit', value: stats.near_limit_gauges, color: 'bg-yellow-500' },
+    { title: 'Overdue', value: stats.overdue_gauges, color: 'bg-red-500' },
+    { title: 'Unacknowledged Alerts', value: stats.unacknowledged_alerts, color: 'bg-orange-500' },
   ];
 
   return (
@@ -125,26 +125,28 @@ const Dashboard: React.FC = () => {
             </div>
           </div>
 
-          {/* Upcoming Calibrations */}
+          {/* Critical Gauges */}
           <div className="bg-white shadow rounded-lg">
             <div className="px-4 py-5 sm:p-6">
-              <h3 className="text-lg leading-6 font-medium text-gray-900 mb-4">Upcoming Calibrations</h3>
-              {stats.upcoming_calibrations.length > 0 ? (
+              <h3 className="text-lg leading-6 font-medium text-gray-900 mb-4">Critical Gauges</h3>
+              {stats.critical_gauges.length > 0 ? (
                 <div className="space-y-3">
-                  {stats.upcoming_calibrations.slice(0, 5).map((gauge, index) => (
+                  {stats.critical_gauges.slice(0, 5).map((gauge, index) => (
                     <div key={index} className="flex items-center justify-between p-3 bg-gray-50 rounded">
                       <div>
                         <p className="text-sm font-medium text-gray-900">{gauge.gauge_id}</p>
-                        <p className="text-sm text-gray-500">{gauge.description}</p>
+                        <p className="text-sm text-gray-500">{gauge.gauge_type}</p>
                       </div>
-                      <span className="text-sm text-gray-500">
-                        {new Date(gauge.next_calibration_date).toLocaleDateString()}
+                      <span className={`px-2 py-1 text-xs rounded-full ${
+                        gauge.status === 'overdue' ? 'bg-red-100 text-red-800' : 'bg-orange-100 text-orange-800'
+                      }`}>
+                        {gauge.status}
                       </span>
                     </div>
                   ))}
                 </div>
               ) : (
-                <p className="text-gray-500 text-sm">No upcoming calibrations</p>
+                <p className="text-gray-500 text-sm">No critical gauges</p>
               )}
             </div>
           </div>

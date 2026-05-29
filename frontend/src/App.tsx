@@ -6,6 +6,7 @@ import Layout from './components/Layout';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import Gauges from './pages/Gauges';
+import Pipelines from './pages/Pipelines';
 import Alerts from './pages/Alerts';
 import Upload from './pages/Upload';
 import Audit from './pages/Audit';
@@ -27,6 +28,7 @@ function App() {
               <Route index element={<Navigate to="/dashboard" replace />} />
               <Route path="dashboard" element={<Dashboard />} />
               <Route path="gauges" element={<Gauges />} />
+              <Route path="pipelines" element={<Pipelines />} />
               <Route path="alerts" element={<Alerts />} />
               <Route path="upload" element={
                 <ProtectedRoute requiredRole={['admin', 'operator']}>

@@ -6,21 +6,21 @@ import { useAuth } from '../contexts/AuthContext';
 interface Alert {
   alert_id: string;
   gauge_id: string;
+  type: string;
   message: string;
   severity: 'low' | 'medium' | 'high';
-  status: 'active' | 'resolved';
+  acknowledged: boolean;
   created_at: string;
-  resolved_at?: string;
 }
 
 const Alerts: React.FC = () => {
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<'all' | 'active' | 'resolved'>('all');
+  const [filter, setFilter] = useState<'all' | 'active' | 'acknowledged'>('all');
   const { socket } = useWebSocket();
   const { user } = useAuth();
 
-  const canResolve = user?.role === 'admin' || user?.role === 'operator';
+  const canAcknowledge = user?.role === 'admin' || user?.role === 'operator';
 
   useEffect(() => {
     fetchAlerts();
@@ -29,7 +29,6 @@ const Alerts: React.FC = () => {
   useEffect(() => {
     if (socket) {
       socket.on('alert_created', fetchAlerts);
-      
       return () => {
         socket.off('alert_created', fetchAlerts);
       };
@@ -38,15 +37,16 @@ const Alerts: React.FC = () => {
 
   const fetchAlerts = async () => {
     try {
-      const endpoint = filter === 'active' ? '/api/alerts/active' : '/api/alerts';
-      const response = await axios.get(endpoint);
-      let alertsData = response.data.data;
-      
-      if (filter === 'resolved') {
-        alertsData = alertsData.filter((alert: Alert) => alert.status === 'resolved');
+      const response = await axios.get('/api/alerts');
+      let data: Alert[] = response.data.data;
+
+      if (filter === 'active') {
+        data = data.filter((a) => !a.acknowledged);
+      } else if (filter === 'acknowledged') {
+        data = data.filter((a) => a.acknowledged);
       }
-      
-      setAlerts(alertsData);
+
+      setAlerts(data);
     } catch (error) {
       console.error('Failed to fetch alerts:', error);
     } finally {
@@ -54,12 +54,21 @@ const Alerts: React.FC = () => {
     }
   };
 
-  const handleResolveAlert = async (alertId: string) => {
+  const handleAcknowledge = async (alertId: string) => {
     try {
-      await axios.put(`/api/alerts/${alertId}/resolve`);
+      await axios.put(`/api/alerts/${alertId}/acknowledge`);
       fetchAlerts();
     } catch (error) {
-      console.error('Failed to resolve alert:', error);
+      console.error('Failed to acknowledge alert:', error);
+    }
+  };
+
+  const handleDelete = async (alertId: string) => {
+    try {
+      await axios.delete(`/api/alerts/${alertId}`);
+      fetchAlerts();
+    } catch (error) {
+      console.error('Failed to delete alert:', error);
     }
   };
 
@@ -70,12 +79,6 @@ const Alerts: React.FC = () => {
       case 'low': return 'bg-blue-100 text-blue-800 border-blue-200';
       default: return 'bg-gray-100 text-gray-800 border-gray-200';
     }
-  };
-
-  const getStatusColor = (status: string) => {
-    return status === 'active' 
-      ? 'bg-green-100 text-green-800' 
-      : 'bg-gray-100 text-gray-800';
   };
 
   if (loading) {
@@ -91,39 +94,22 @@ const Alerts: React.FC = () => {
       <div className="border-4 border-dashed border-gray-200 rounded-lg p-6">
         <div className="flex justify-between items-center mb-6">
           <h1 className="text-2xl font-bold text-gray-900">Alerts</h1>
-          
+
           {/* Filter Buttons */}
           <div className="flex space-x-2">
-            <button
-              onClick={() => setFilter('all')}
-              className={`px-3 py-2 text-sm font-medium rounded-md ${
-                filter === 'all' 
-                  ? 'bg-blue-600 text-white' 
-                  : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
-              }`}
-            >
-              All
-            </button>
-            <button
-              onClick={() => setFilter('active')}
-              className={`px-3 py-2 text-sm font-medium rounded-md ${
-                filter === 'active' 
-                  ? 'bg-blue-600 text-white' 
-                  : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
-              }`}
-            >
-              Active
-            </button>
-            <button
-              onClick={() => setFilter('resolved')}
-              className={`px-3 py-2 text-sm font-medium rounded-md ${
-                filter === 'resolved' 
-                  ? 'bg-blue-600 text-white' 
-                  : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
-              }`}
-            >
-              Resolved
-            </button>
+            {(['all', 'active', 'acknowledged'] as const).map((f) => (
+              <button
+                key={f}
+                onClick={() => setFilter(f)}
+                className={`px-3 py-2 text-sm font-medium rounded-md capitalize ${
+                  filter === f
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
+                }`}
+              >
+                {f}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -132,7 +118,9 @@ const Alerts: React.FC = () => {
           {alerts.map((alert) => (
             <div
               key={alert.alert_id}
-              className={`border rounded-lg p-4 ${getSeverityColor(alert.severity)}`}
+              className={`border rounded-lg p-4 ${getSeverityColor(alert.severity)} ${
+                alert.acknowledged ? 'opacity-60' : ''
+              }`}
             >
               <div className="flex items-start justify-between">
                 <div className="flex-1">
@@ -140,30 +128,42 @@ const Alerts: React.FC = () => {
                     <span className="text-sm font-medium text-gray-900">
                       Gauge: {alert.gauge_id}
                     </span>
-                    <span className={`px-2 py-1 text-xs rounded-full ${getSeverityColor(alert.severity)}`}>
+                    <span className={`px-2 py-1 text-xs rounded-full font-medium ${getSeverityColor(alert.severity)}`}>
                       {alert.severity}
                     </span>
-                    <span className={`px-2 py-1 text-xs rounded-full ${getStatusColor(alert.status)}`}>
-                      {alert.status}
+                    <span className="px-2 py-1 text-xs rounded-full bg-gray-100 text-gray-700">
+                      {alert.type?.replace(/_/g, ' ')}
                     </span>
-                  </div>
-                  <p className="text-sm text-gray-700 mb-2">{alert.message}</p>
-                  <div className="text-xs text-gray-500">
-                    <p>Created: {new Date(alert.created_at).toLocaleString()}</p>
-                    {alert.resolved_at && (
-                      <p>Resolved: {new Date(alert.resolved_at).toLocaleString()}</p>
+                    {alert.acknowledged && (
+                      <span className="px-2 py-1 text-xs rounded-full bg-green-100 text-green-700">
+                        acknowledged
+                      </span>
                     )}
                   </div>
+                  <p className="text-sm text-gray-700 mb-2">{alert.message}</p>
+                  <p className="text-xs text-gray-500">
+                    {new Date(alert.created_at).toLocaleString()}
+                  </p>
                 </div>
-                
-                {canResolve && alert.status === 'active' && (
-                  <button
-                    onClick={() => handleResolveAlert(alert.alert_id)}
-                    className="ml-4 px-3 py-1 text-sm font-medium text-white bg-green-600 rounded-md hover:bg-green-700"
-                  >
-                    Resolve
-                  </button>
-                )}
+
+                <div className="ml-4 flex space-x-2">
+                  {canAcknowledge && !alert.acknowledged && (
+                    <button
+                      onClick={() => handleAcknowledge(alert.alert_id)}
+                      className="px-3 py-1 text-sm font-medium text-white bg-green-600 rounded-md hover:bg-green-700"
+                    >
+                      Acknowledge
+                    </button>
+                  )}
+                  {user?.role === 'admin' && (
+                    <button
+                      onClick={() => handleDelete(alert.alert_id)}
+                      className="px-3 py-1 text-sm font-medium text-white bg-red-600 rounded-md hover:bg-red-700"
+                    >
+                      Delete
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           ))}
@@ -172,8 +172,11 @@ const Alerts: React.FC = () => {
         {alerts.length === 0 && (
           <div className="text-center py-12">
             <p className="text-gray-500">
-              {filter === 'active' ? 'No active alerts' : 
-               filter === 'resolved' ? 'No resolved alerts' : 'No alerts found'}
+              {filter === 'active'
+                ? 'No active alerts'
+                : filter === 'acknowledged'
+                ? 'No acknowledged alerts'
+                : 'No alerts found'}
             </p>
           </div>
         )}

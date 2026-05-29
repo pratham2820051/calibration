@@ -89,7 +89,31 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS email_recipients (
     email TEXT PRIMARY KEY
   );
+  CREATE TABLE IF NOT EXISTS audit_log (
+    audit_id TEXT PRIMARY KEY,
+    entity_type TEXT NOT NULL DEFAULT 'gauge',
+    entity_id TEXT,
+    action TEXT NOT NULL,
+    changed_by TEXT DEFAULT 'system',
+    old_values TEXT,
+    new_values TEXT,
+    notes TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
 `);
+
+// ─── AUDIT HELPER ─────────────────────────────────────────────────────────────
+function writeAudit({ entity_type = 'gauge', entity_id, action, changed_by = 'system', old_values = null, new_values = null, notes = '' }) {
+  try {
+    db.prepare(`INSERT INTO audit_log (audit_id, entity_type, entity_id, action, changed_by, old_values, new_values, notes, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`)
+      .run(uuidv4(), entity_type, entity_id || '', action,
+        changed_by,
+        old_values ? JSON.stringify(old_values) : null,
+        new_values ? JSON.stringify(new_values) : null,
+        notes);
+  } catch (e) { console.error('Audit write error:', e.message); }
+}
 
 // Seed default pipelines
 const pipelineCount = db.prepare('SELECT COUNT(*) as cnt FROM pipelines').get();
@@ -238,6 +262,7 @@ app.post('/api/gauges', (req, res) => {
       VALUES (@gauge_id,@gauge_type,@location,@last_calibration_date,@calibration_frequency,@next_calibration_date,@produced_quantity,@max_capacity,@remaining_capacity,@capacity_percentage,@status,@notes,@last_modified_by,@created_at,@updated_at)
       ON CONFLICT(gauge_id) DO UPDATE SET gauge_type=excluded.gauge_type,location=excluded.location,last_calibration_date=excluded.last_calibration_date,calibration_frequency=excluded.calibration_frequency,next_calibration_date=excluded.next_calibration_date,produced_quantity=excluded.produced_quantity,max_capacity=excluded.max_capacity,remaining_capacity=excluded.remaining_capacity,capacity_percentage=excluded.capacity_percentage,status=excluded.status,notes=excluded.notes,last_modified_by=excluded.last_modified_by,updated_at=excluded.updated_at`
     ).run(profile);
+    writeAudit({ entity_id: profile.gauge_id, action: 'CREATE', changed_by: profile.last_modified_by, new_values: profile });
     res.json({ success: true, data: profile });
   } catch (err) { res.status(500).json({ success: false, error: err.message }); }
 });
@@ -246,15 +271,19 @@ app.put('/api/gauges/:id', (req, res) => {
   const now = new Date().toISOString();
   const f = calcGaugeFields(req.body);
   try {
+    const old = db.prepare('SELECT * FROM gauge_profiles WHERE gauge_id=?').get(req.params.id);
     db.prepare(`UPDATE gauge_profiles SET gauge_type=?,location=?,last_calibration_date=?,calibration_frequency=?,next_calibration_date=?,produced_quantity=?,max_capacity=?,remaining_capacity=?,capacity_percentage=?,status=?,notes=?,last_modified_by=?,updated_at=? WHERE gauge_id=?`
     ).run(req.body.gauge_type,req.body.location||'',f.lastCalStr,f.calibFreq,f.nextCalDate,f.producedQty,f.maxCapacity,f.remaining,f.capacityPct,f.status,req.body.notes||'',req.body.last_modified_by||'Web Interface',now,req.params.id);
+    writeAudit({ entity_id: req.params.id, action: 'UPDATE', changed_by: req.body.last_modified_by||'Web Interface', old_values: old, new_values: { ...req.body, status: f.status, capacity_percentage: f.capacityPct } });
     res.json({ success: true });
   } catch (err) { res.status(500).json({ success: false, error: err.message }); }
 });
 
 app.delete('/api/gauges/:id', (req, res) => {
   try {
+    const old = db.prepare('SELECT * FROM gauge_profiles WHERE gauge_id=?').get(req.params.id);
     db.prepare('DELETE FROM gauge_profiles WHERE gauge_id = ?').run(req.params.id);
+    writeAudit({ entity_id: req.params.id, action: 'DELETE', changed_by: 'Web Interface', old_values: old });
     res.json({ success: true });
   } catch (err) { res.status(500).json({ success: false, error: err.message }); }
 });
@@ -281,11 +310,143 @@ app.delete('/api/alerts/:id', (req, res) => {
   } catch (err) { res.status(500).json({ success: false, error: err.message }); }
 });
 
-// Pipelines
+// ─── PIPELINES ────────────────────────────────────────────────────────────────
 app.get('/api/pipelines', (req, res) => {
   try {
-    const rows = db.prepare('SELECT * FROM pipelines ORDER BY pipeline_name ASC').all();
+    const rows = db.prepare(`
+      SELECT p.*,
+        (SELECT COUNT(*) FROM gauge_pipeline_allocation WHERE pipeline_id=p.pipeline_id AND is_active=1) as active_gauges
+      FROM pipelines p ORDER BY pipeline_name ASC
+    `).all();
     res.json({ success: true, data: rows });
+  } catch (err) { res.status(500).json({ success: false, error: err.message }); }
+});
+
+app.post('/api/pipelines', (req, res) => {
+  try {
+    const { pipeline_name, cell_name, description } = req.body;
+    if (!pipeline_name) return res.status(400).json({ success: false, error: 'pipeline_name is required' });
+    const result = db.prepare('INSERT INTO pipelines (pipeline_name, cell_name, description) VALUES (?,?,?)').run(pipeline_name, cell_name||'', description||'');
+    const row = db.prepare('SELECT * FROM pipelines WHERE pipeline_id=?').get(result.lastInsertRowid);
+    res.json({ success: true, data: row });
+  } catch (err) { res.status(500).json({ success: false, error: err.message }); }
+});
+
+app.put('/api/pipelines/:id', (req, res) => {
+  try {
+    const { pipeline_name, cell_name, description } = req.body;
+    db.prepare('UPDATE pipelines SET pipeline_name=?, cell_name=?, description=? WHERE pipeline_id=?').run(pipeline_name, cell_name||'', description||'', req.params.id);
+    const row = db.prepare('SELECT * FROM pipelines WHERE pipeline_id=?').get(req.params.id);
+    res.json({ success: true, data: row });
+  } catch (err) { res.status(500).json({ success: false, error: err.message }); }
+});
+
+app.delete('/api/pipelines/:id', (req, res) => {
+  try {
+    db.prepare('DELETE FROM pipelines WHERE pipeline_id=?').run(req.params.id);
+    res.json({ success: true });
+  } catch (err) { res.status(500).json({ success: false, error: err.message }); }
+});
+
+// ─── ALLOCATIONS ──────────────────────────────────────────────────────────────
+// Get all allocations for a gauge
+app.get('/api/gauges/:id/allocations', (req, res) => {
+  try {
+    const rows = db.prepare(`
+      SELECT a.*, p.pipeline_name, p.cell_name
+      FROM gauge_pipeline_allocation a
+      JOIN pipelines p ON p.pipeline_id = a.pipeline_id
+      WHERE a.gauge_id=? AND a.is_active=1
+      ORDER BY p.pipeline_name
+    `).all(req.params.id);
+    res.json({ success: true, data: rows });
+  } catch (err) { res.status(500).json({ success: false, error: err.message }); }
+});
+
+// Get all allocations for a pipeline
+app.get('/api/pipelines/:id/allocations', (req, res) => {
+  try {
+    const rows = db.prepare(`
+      SELECT a.*, 
+             g.gauge_type, g.status, g.capacity_percentage,
+             g.remaining_capacity, g.max_capacity, g.produced_quantity,
+             g.next_calibration_date
+      FROM gauge_pipeline_allocation a
+      JOIN gauge_profiles g ON g.gauge_id = a.gauge_id
+      WHERE a.pipeline_id=? AND a.is_active=1
+      ORDER BY a.gauge_id
+    `).all(req.params.id);
+    res.json({ success: true, data: rows });
+  } catch (err) { res.status(500).json({ success: false, error: err.message }); }
+});
+
+// Create allocation
+app.post('/api/allocations', (req, res) => {
+  try {
+    const { gauge_id, pipeline_id, allocation_pct, effective_from } = req.body;
+    if (!gauge_id || !pipeline_id) return res.status(400).json({ success: false, error: 'gauge_id and pipeline_id are required' });
+    db.prepare('UPDATE gauge_pipeline_allocation SET is_active=0 WHERE gauge_id=? AND pipeline_id=?').run(gauge_id, pipeline_id);
+    const result = db.prepare(`
+      INSERT INTO gauge_pipeline_allocation (gauge_id, pipeline_id, allocation_pct, effective_from, is_active)
+      VALUES (?,?,?,?,1)
+    `).run(gauge_id, pipeline_id, allocation_pct||100, effective_from||new Date().toISOString().split('T')[0]);
+    const row = db.prepare(`
+      SELECT a.*, p.pipeline_name, p.cell_name
+      FROM gauge_pipeline_allocation a
+      JOIN pipelines p ON p.pipeline_id=a.pipeline_id
+      WHERE a.allocation_id=?
+    `).get(result.lastInsertRowid);
+    writeAudit({ entity_type: 'allocation', entity_id: gauge_id, action: 'ALLOCATE', changed_by: 'Web Interface', new_values: { gauge_id, pipeline_id, pipeline_name: row.pipeline_name, allocation_pct: allocation_pct||100 } });
+    res.json({ success: true, data: row });
+  } catch (err) { res.status(500).json({ success: false, error: err.message }); }
+});
+
+// Update allocation
+app.put('/api/allocations/:id', (req, res) => {
+  try {
+    const { allocation_pct, effective_from, effective_to } = req.body;
+    db.prepare('UPDATE gauge_pipeline_allocation SET allocation_pct=?, effective_from=?, effective_to=? WHERE allocation_id=?')
+      .run(allocation_pct, effective_from||null, effective_to||null, req.params.id);
+    res.json({ success: true });
+  } catch (err) { res.status(500).json({ success: false, error: err.message }); }
+});
+
+// Delete allocation
+app.delete('/api/allocations/:id', (req, res) => {
+  try {
+    const alloc = db.prepare('SELECT a.*, p.pipeline_name FROM gauge_pipeline_allocation a JOIN pipelines p ON p.pipeline_id=a.pipeline_id WHERE a.allocation_id=?').get(req.params.id);
+    db.prepare('DELETE FROM gauge_pipeline_allocation WHERE allocation_id=?').run(req.params.id);
+    if (alloc) writeAudit({ entity_type: 'allocation', entity_id: alloc.gauge_id, action: 'DEALLOCATE', changed_by: 'Web Interface', old_values: { gauge_id: alloc.gauge_id, pipeline_name: alloc.pipeline_name, allocation_pct: alloc.allocation_pct } });
+    res.json({ success: true });
+  } catch (err) { res.status(500).json({ success: false, error: err.message }); }
+});
+
+// ─── AUDIT ────────────────────────────────────────────────────────────────────
+app.get('/api/audit', (req, res) => {
+  try {
+    const page = Math.max(1, parseInt(req.query.page) || 1);
+    const limit = Math.min(100, parseInt(req.query.limit) || 20);
+    const offset = (page - 1) * limit;
+    const entity_id = req.query.gauge_id || req.query.entity_id || '';
+    const action = req.query.action || '';
+    const entity_type = req.query.entity_type || '';
+
+    let where = 'WHERE 1=1';
+    const params = [];
+    if (entity_id) { where += ' AND entity_id LIKE ?'; params.push(`%${entity_id}%`); }
+    if (action)    { where += ' AND action = ?'; params.push(action.toUpperCase()); }
+    if (entity_type) { where += ' AND entity_type = ?'; params.push(entity_type); }
+
+    const total = db.prepare(`SELECT COUNT(*) as cnt FROM audit_log ${where}`).get(...params).cnt;
+    const rows  = db.prepare(`SELECT * FROM audit_log ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`).all(...params, limit, offset);
+
+    const parsed = rows.map(r => ({
+      ...r,
+      old_values: r.old_values ? JSON.parse(r.old_values) : null,
+      new_values: r.new_values ? JSON.parse(r.new_values) : null,
+    }));
+
+    res.json({ success: true, data: parsed, total, page, limit, total_pages: Math.ceil(total / limit) });
   } catch (err) { res.status(500).json({ success: false, error: err.message }); }
 });
 
@@ -356,6 +517,7 @@ app.post('/api/upload/import', upload.single('file'), (req, res) => {
       }
     });
     doImport();
+    writeAudit({ entity_type: 'import', entity_id: 'bulk', action: 'IMPORT', changed_by: importUser, new_values: { inserted: stats.inserted, updated: stats.updated, skipped: stats.skipped, file: req.file.originalname } });
     res.json({ success: true, message: `Import: ${stats.inserted} inserted, ${stats.updated} updated, ${stats.skipped} skipped`, data: stats });
   } catch (err) { res.status(500).json({ success: false, error: err.message }); }
 });

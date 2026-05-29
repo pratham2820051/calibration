@@ -11,6 +11,7 @@ const Layout: React.FC = () => {
   const navigation = [
     { name: 'Dashboard', href: '/dashboard', roles: ['admin', 'operator', 'viewer'] },
     { name: 'Gauges', href: '/gauges', roles: ['admin', 'operator', 'viewer'] },
+    { name: 'Pipelines', href: '/pipelines', roles: ['admin', 'operator', 'viewer'] },
     { name: 'Alerts', href: '/alerts', roles: ['admin', 'operator', 'viewer'] },
     { name: 'Upload', href: '/upload', roles: ['admin', 'operator'] },
     { name: 'Audit', href: '/audit', roles: ['admin', 'operator', 'viewer'] },
@@ -24,60 +25,76 @@ const Layout: React.FC = () => {
   return (
     <div className="min-h-screen bg-gray-50">
       <nav className="bg-white shadow-sm border-b">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between h-16">
-            <div className="flex">
-              <div className="flex-shrink-0 flex items-center space-x-4">
-                <img 
-                  src="/assets/dana-anand-logo.png" 
-                  alt="DANA ANAND Logo" 
-                  className="h-10 w-auto object-contain"
-                />
-                <h1 className="text-xl font-bold text-gray-900 hidden sm:block">Capacity Management</h1>
-              </div>
-              <div className="hidden sm:ml-6 sm:flex sm:space-x-8">
-                {filteredNavigation.map((item) => (
-                  <Link
-                    key={item.name}
-                    to={item.href}
-                    className={`${
-                      location.pathname === item.href
-                        ? 'border-blue-500 text-gray-900'
-                        : 'border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700'
-                    } inline-flex items-center px-1 pt-1 border-b-2 text-sm font-medium`}
-                  >
-                    {item.name}
-                  </Link>
-                ))}
-              </div>
+        <div className="max-w-screen-xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex items-center justify-between h-16 gap-4">
+
+            {/* Left: Logo + Title */}
+            <div className="flex items-center gap-3 flex-shrink-0">
+              <img
+                src="/assets/dana-anand-logo.png"
+                alt="DANA ANAND Logo"
+                className="h-9 w-auto object-contain"
+                onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
+              />
+              <span className="text-lg font-bold text-gray-900 whitespace-nowrap">
+                Capacity Management
+              </span>
             </div>
-            <div className="flex items-center space-x-4">
-              <div className="flex items-center space-x-2">
-                <div className={`w-2 h-2 rounded-full ${connected ? 'bg-green-500' : 'bg-red-500'}`}></div>
-                <span className="text-sm text-gray-500">
+
+            {/* Center: Nav links */}
+            <div className="flex items-center gap-1 overflow-x-auto">
+              {filteredNavigation.map((item) => (
+                <Link
+                  key={item.name}
+                  to={item.href}
+                  className={`whitespace-nowrap px-3 py-2 text-sm font-medium rounded-md transition-colors ${
+                    location.pathname === item.href
+                      ? 'text-blue-600 border-b-2 border-blue-500 rounded-none pb-[6px]'
+                      : 'text-gray-500 hover:text-gray-800 hover:bg-gray-100'
+                  }`}
+                >
+                  {item.name}
+                </Link>
+              ))}
+            </div>
+
+            {/* Right: Status + User + Logout */}
+            <div className="flex items-center gap-3 flex-shrink-0">
+              {/* Connection status */}
+              <div className="flex items-center gap-1.5">
+                <div className={`w-2 h-2 rounded-full flex-shrink-0 ${connected ? 'bg-green-500' : 'bg-red-500'}`} />
+                <span className="text-xs text-gray-500 whitespace-nowrap">
                   {connected ? 'Connected' : 'Disconnected'}
                 </span>
               </div>
-              <div className="flex items-center space-x-2">
-                <span className="text-sm text-gray-700">
+
+              {/* Divider */}
+              <div className="h-5 w-px bg-gray-200" />
+
+              {/* User info */}
+              <div className="flex items-center gap-2">
+                <span className="text-sm text-gray-700 whitespace-nowrap">
                   {user?.first_name} {user?.last_name}
                 </span>
-                <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded-full">
+                <span className="text-xs bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full font-medium whitespace-nowrap">
                   {user?.role}
                 </span>
               </div>
+
+              {/* Logout */}
               <button
                 onClick={logout}
-                className="text-gray-500 hover:text-gray-700 text-sm font-medium"
+                className="text-sm font-medium text-gray-500 hover:text-red-600 transition-colors whitespace-nowrap"
               >
                 Logout
               </button>
             </div>
+
           </div>
         </div>
       </nav>
 
-      <main className="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8">
+      <main className="max-w-screen-xl mx-auto py-6 px-4 sm:px-6 lg:px-8">
         <Outlet />
       </main>
     </div>
